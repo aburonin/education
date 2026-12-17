@@ -108,18 +108,21 @@ class TestCollectFeesRemoved(FrappeTestCase):
         frappe.set_user(user)
         frappe.local.form_dict = frappe._dict(fees=self.fees.name, amt="1000")
         frappe.local.request = frappe._dict(method="POST")
+        refusal = None
         try:
-            with self.assertRaises(Exception) as refused:
-                frappe.handler.execute_cmd(COLLECT_FEES)
+            frappe.handler.execute_cmd(COLLECT_FEES)
+        except Exception as exc:
+            refusal = exc
         finally:
             del frappe.local.request
             frappe.set_user("Administrator")
-        exc = refused.exception
-        self.assertTrue(
-            any(type(exc) is kind and text in str(exc) for kind, text in REFUSALS),
-            f"not the refusal from execute_cmd: {type(exc).__name__}: {exc}",
-        )
+        # Amounts first: if the endpoint is back, this shows what it wrote.
         self.assertEqual(self.fee_amounts(), self.before)
+        self.assertIsNotNone(refusal, "collect_fees ran and was not refused")
+        self.assertTrue(
+            any(type(refusal) is kind and text in str(refusal) for kind, text in REFUSALS),
+            f"not the refusal from execute_cmd: {type(refusal).__name__}: {refusal}",
+        )
 
     def test_student_cannot_collect_fees(self) -> None:
         self.call_as_web_request(STUDENT_USER)
