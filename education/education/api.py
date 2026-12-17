@@ -298,17 +298,6 @@ def get_fee_schedule(program: str, student_category: str | None = None):
 
 
 @frappe.whitelist()
-def collect_fees(fees: str, amt: float):
-    paid_amount = flt(amt) + flt(frappe.db.get_value("Fees", fees, "paid_amount"))
-    total_amount = flt(frappe.db.get_value("Fees", fees, "total_amount"))
-    frappe.db.set_value("Fees", fees, "paid_amount", paid_amount)
-    frappe.db.set_value(
-        "Fees", fees, "outstanding_amount", (total_amount - paid_amount)
-    )
-    return paid_amount
-
-
-@frappe.whitelist()
 def get_course_schedule_events(
     start: str, end: str, filters: str | dict | list | None = None
 ):
