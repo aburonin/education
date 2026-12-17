@@ -16,12 +16,22 @@ from education.education.test_utils import (
 COLLECT_FEES = "education.education.api.collect_fees"
 STUDENT_USER = "collect-fees-student@example.com"
 ACCOUNTS_USER = "collect-fees-accounts@example.com"
-# execute_cmd throws ValidationError for a method it cannot find, and
-# PermissionError for one that is not whitelisted or not allowed for the verb.
-REFUSALS = (frappe.ValidationError, frappe.PermissionError)
+# frappe.handler.execute_cmd refuses a missing method with exactly
+# frappe.ValidationError ("Failed to get method ...") and a method that is not
+# whitelisted with exactly frappe.PermissionError ("... is not whitelisted").
+# Any other exception (a DB error, a subclass) means the endpoint ran.
+REFUSALS = (
+    (frappe.ValidationError, "Failed to get method"),
+    (frappe.PermissionError, "not whitelisted"),
+)
+# The old endpoint wrote these columns. Fees has neither on a stock schema, so
+# the old code failed with a DB error before writing. A site that added them
+# (Custom Fields) was really exposed: a Student turned outstanding 1000 into -1000.
+# The test adds them temporarily so that the red run shows that harm.
+EXTRA_FEES_FIELDS = ("paid_amount", "total_amount")
 
 
-def make_user(email, roles):
+def make_user(email: str, roles: list[str]) -> "frappe.model.document.Document":
     if frappe.db.exists("User", email):
         frappe.delete_doc("User", email, force=True)
     user = frappe.get_doc(
@@ -33,12 +43,14 @@ def make_user(email, roles):
             "roles": [{"role": role} for role in roles],
         }
     )
-    user.insert(ignore_permissions=True)
+    user.insert(ignore_permissions=True)  # test fixture setup
     return user
 
 
 class TestCollectFeesRemoved(FrappeTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
+        # Registered first, so its cleanup runs last, after the rollback.
+        self.add_temporary_fees_fields()
         self.addCleanup(frappe.db.rollback)
         self.addCleanup(frappe.set_user, "Administrator")
         create_academic_year()
@@ -59,39 +71,66 @@ class TestCollectFeesRemoved(FrappeTestCase):
         # Fees.fee_structure is mandatory, but a Fees that links a Fee Structure
         # cannot be saved on this base: it fetches Fee Structure.income_account,
         # which does not exist. The record is not under test, so skip the link.
-        self.fees.insert(ignore_permissions=True, ignore_mandatory=True)
+        self.fees.insert(ignore_permissions=True, ignore_mandatory=True)  # test fixture setup
         self.before = self.fee_amounts()
         self.assertEqual(self.before.outstanding_amount, 1000)
         self.assertEqual(frappe.get_roles(STUDENT_USER).count("Student"), 1)
         make_user(ACCOUNTS_USER, ["Accounts User"])
 
-    def fee_amounts(self):
-        return frappe.db.get_value(
-            "Fees", self.fees.name, ["grand_total", "outstanding_amount"], as_dict=True
-        )
+    def add_temporary_fees_fields(self) -> None:
+        # Custom Field insert runs DDL, which commits; delete the fields in cleanup.
+        created = []
+        for fieldname in EXTRA_FEES_FIELDS:
+            if not frappe.db.exists("Custom Field", {"dt": "Fees", "fieldname": fieldname}):
+                frappe.get_doc(
+                    {
+                        "doctype": "Custom Field",
+                        "dt": "Fees",
+                        "fieldname": fieldname,
+                        "fieldtype": "Currency",
+                        "label": fieldname,
+                    }
+                ).insert(ignore_permissions=True)  # test fixture setup
+                created.append(fieldname)
+        self.addCleanup(self.remove_temporary_fees_fields, created)
 
-    def call_as_web_request(self, user):
+    def remove_temporary_fees_fields(self, fieldnames: list[str]) -> None:
+        for fieldname in fieldnames:
+            frappe.delete_doc("Custom Field", f"Fees-{fieldname}", force=True)
+        frappe.db.commit()
+        frappe.clear_cache(doctype="Fees")
+
+    def fee_amounts(self) -> frappe._dict:
+        fields = ["grand_total", "outstanding_amount", *EXTRA_FEES_FIELDS]
+        return frappe.db.get_value("Fees", self.fees.name, fields, as_dict=True)
+
+    def call_as_web_request(self, user: str) -> None:
         frappe.set_user(user)
         frappe.local.form_dict = frappe._dict(fees=self.fees.name, amt="1000")
         frappe.local.request = frappe._dict(method="POST")
         try:
-            with self.assertRaises(REFUSALS):
+            with self.assertRaises(Exception) as refused:
                 frappe.handler.execute_cmd(COLLECT_FEES)
         finally:
             del frappe.local.request
             frappe.set_user("Administrator")
+        exc = refused.exception
+        self.assertTrue(
+            any(type(exc) is kind and text in str(exc) for kind, text in REFUSALS),
+            f"not the refusal from execute_cmd: {type(exc).__name__}: {exc}",
+        )
         self.assertEqual(self.fee_amounts(), self.before)
 
-    def test_student_cannot_collect_fees(self):
+    def test_student_cannot_collect_fees(self) -> None:
         self.call_as_web_request(STUDENT_USER)
 
-    def test_accounts_user_cannot_collect_fees(self):
+    def test_accounts_user_cannot_collect_fees(self) -> None:
         self.call_as_web_request(ACCOUNTS_USER)
 
-    def test_administrator_cannot_collect_fees(self):
+    def test_administrator_cannot_collect_fees(self) -> None:
         self.call_as_web_request("Administrator")
 
-    def test_endpoint_is_gone_from_api_module(self):
+    def test_endpoint_is_gone_from_api_module(self) -> None:
         import education.education.api as api
 
         self.assertFalse(hasattr(api, "collect_fees"))
