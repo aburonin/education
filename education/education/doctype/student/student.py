@@ -276,18 +276,18 @@ def get_timeline_data(doctype, name):
 PORTAL_ROLES = ("Student", "Guardian")
 
 
-def _is_portal_only_user(user):
-    """Returns True if the user can read Student only through a portal role.
+def _is_portal_only_user(user, doctype="Student"):
+    """Returns True if the user can read the doctype only through a portal role.
 
-    Users with any other role granting read on Student (Instructor,
-    Academics User, custom roles, etc.) keep unrestricted access.
+    Users with any other role granting read on the doctype (Instructor,
+    Academics User, Accounts User, custom roles, etc.) keep unrestricted access.
     """
     if user == "Administrator":
         return False
 
     return not any(
         perm.read and perm.role not in PORTAL_ROLES
-        for perm in get_valid_perms("Student", user)
+        for perm in get_valid_perms(doctype, user)
     )
 
 

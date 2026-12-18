@@ -174,10 +174,12 @@ after_install = "education.install.after_install"
 
 permission_query_conditions = {
     "Student": "education.education.doctype.student.student.get_permission_query_conditions",
+    "Sales Invoice": "education.education.sales_invoice_permissions.get_permission_query_conditions",
 }
 
 has_permission = {
     "Student": "education.education.doctype.student.student.has_permission",
+    "Sales Invoice": "education.education.sales_invoice_permissions.has_permission",
 }
 
 # DocType Class
